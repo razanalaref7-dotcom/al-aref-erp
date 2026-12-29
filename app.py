@@ -22,10 +22,10 @@ def init_db():
     c.execute("CREATE TABLE IF NOT EXISTS chart_of_accounts (acc_code TEXT PRIMARY KEY, acc_name TEXT, parent_group TEXT, acc_type TEXT, cost_center TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS item_categories (cat_code TEXT PRIMARY KEY, cat_name TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS company_stock (item_code TEXT PRIMARY KEY, item_name TEXT, category TEXT, unit TEXT, qty INTEGER, cost_price REAL, sell_price REAL)")
-        for col_def in ["category TEXT DEFAULT '01 - المواد الأولية والخامات'", "unit TEXT DEFAULT 'قطعة'", "sell_price REAL DEFAULT 0.0"]:
-        try: c.execute(f"ALTER TABLE company_stock ADD COLUMN {col_def}")
-        except: pass
-    try: c.execute("ALTER TABLE cash_journal ADD COLUMN cost_center TEXT DEFAULT 'عام'")
+ for col_def in ["category TEXT DEFAULT '01 - المواد الأولية والخامات'", "unit TEXT DEFAULT 'قطعة'", "sell_price REAL DEFAULT 0.0"]:
+  try: c.execute(f"ALTER TABLE company_stock ADD COLUMN {col_def}")
+  except: pass
+   try: c.execute("ALTER TABLE cash_journal ADD COLUMN cost_center TEXT DEFAULT 'عام'")
     except: pass
 
     c.execute("CREATE TABLE IF NOT EXISTS consignment_stock (id INTEGER PRIMARY KEY AUTOINCREMENT, item_code TEXT, customer_name TEXT, qty INTEGER)")
