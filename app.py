@@ -170,7 +170,7 @@ elif menu == "💰 الصندوق والعملات":
     c4, c5, c6 = st.columns(3)
     rate = c4.number_input("سعر الصرف", value=1.0 if curr == "USD ($)" else 13000.0)
     acc = c5.selectbox("الحساب المقابل (من الشجرة)", acc_list if acc_list else ["1103 - العملاء"])
-     cc = c6.selectbox("مركز الكلفة", ["عام", "الإدارة", "المبيعات", "المشتريات", "خط الإنتاج"])
+    cc = c6.selectbox("مركز الكلفة", ["عام", "الإدارة", "المبيعات", "المشتريات", "خط الإنتاج"])
     note = st.text_input("البيان")
     if st.button("✅ ترحيل الحركة للصندوق"):
         usd_eq = (cash_in - cash_out) if curr == "USD ($)" else ((cash_in - cash_out) / rate)
