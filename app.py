@@ -23,8 +23,8 @@ def init_db():
     c.execute("CREATE TABLE IF NOT EXISTS item_categories (cat_code TEXT PRIMARY KEY, cat_name TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS company_stock (item_code TEXT PRIMARY KEY, item_name TEXT, category TEXT, unit TEXT, qty INTEGER, cost_price REAL, sell_price REAL)")
     for col_def in ["category TEXT DEFAULT '01 - المواد الأولية والخامات'", "unit TEXT DEFAULT 'قطعة'", "sell_price REAL DEFAULT 0.0"]:
-    try: c.execute(f"ALTER TABLE company_stock ADD COLUMN {col_def}")
-    except: pass
+        try: c.execute(f"ALTER TABLE company_stock ADD COLUMN {col_def}")
+        except: pass
     try: c.execute("ALTER TABLE cash_journal ADD COLUMN cost_center TEXT DEFAULT 'عام'")
     except: pass
 
