@@ -170,4 +170,154 @@ elif menu == "💰 الصندوق والعملات":
     c4, c5, c6 = st.columns(3)
     rate = c4.number_input("سعر الصرف", value=1.0 if curr == "USD ($)" else 13000.0)
     acc = c5.selectbox("الحساب المقابل (من الشجرة)", acc_list if acc_list else ["1103 - العملاء"])
- 
+     cc = c6.selectbox("مركز الكلفة", ["عام", "الإدارة", "المبيعات", "المشتريات", "خط الإنتاج"])
+    note = st.text_input("البيان")
+    if st.button("✅ ترحيل الحركة للصندوق"):
+        usd_eq = (cash_in - cash_out) if curr == "USD ($)" else ((cash_in - cash_out) / rate)
+        conn = sqlite3.connect("al_aref_erp.db")
+        conn.execute("INSERT INTO cash_journal (tx_date, cash_in, cash_out, currency, rate, usd_net, account_name, cost_center, notes) VALUES (?,?,?,?,?,?,?,?,?)", (datetime.now().strftime("%Y-%m-%d"), cash_in, cash_out, curr, rate, usd_eq, acc, cc, note))
+        conn.commit()
+        conn.close()
+        st.success("تم ترحيل الحركة وحساب المعادل بالدولار وربطها بمركز الكلفة!")
+    conn = sqlite3.connect("al_aref_erp.db")
+    df = pd.read_sql_query("SELECT id AS السند, tx_date AS التاريخ, cash_in AS مقبوض, cash_out AS مدفوع, currency AS العملة, ROUND(usd_net,2) AS المعادل_بالدولار, account_name AS الحساب, cost_center AS مركز_الكلفة FROM cash_journal ORDER BY id DESC", conn)
+    conn.close()
+    st.dataframe(df, use_container_width=True)
+
+elif menu == "🧾 المبيعات والعروض والواتساب":
+    cust = st.text_input("اسم الزبون", value="شركة الأمل للتجارة")
+    phone = st.text_input("رقم واتساب الزبون", value="963900000000")
+    prev_bal = st.number_input("الرصيد السابق المدوّر ($)", value=1000.0)
+    c1, c2, c3 = st.columns(3)
+    item = c1.text_input("اسم المادة")
+    qty = c2.number_input("الكمية", min_value=1, value=5)
+    price = c3.number_input("السعر ($)", min_value=0.0, value=120.0)
+    deliv = st.checkbox("تم التسليم ✓ (ارفع الصح لإبقاء السطر محجوزاً بدون ترحيل الذمة)", value=True)
+    if st.button("✅ حفظ السطر وتطبيق العروض") and item:
+        tot = qty * price
+        conn = sqlite3.connect("al_aref_erp.db")
+        conn.execute("INSERT INTO sales_lines (customer_name, item_name, qty, price, total, is_delivered, promo) VALUES (?,?,?,?,?,?,?)", (cust, item, qty, price, tot, 1 if deliv else 0, "بيع عادي"))
+        if tot >= 500:
+            conn.execute("INSERT INTO sales_lines (customer_name, item_name, qty, price, total, is_delivered, promo) VALUES (?,?,?,?,?,?,?)", (cust, "هدية ترويجية مجانية", 1, 0.0, 0.0, 1 if deliv else 0, "🎁 هدية: عرض تشجيعي"))
+        conn.commit()
+        conn.close()
+        st.success("تم حفظ السطر في الفاتورة!")
+    conn = sqlite3.connect("al_aref_erp.db")
+    df = pd.read_sql_query("SELECT item_name AS المادة, qty AS الكمية, price AS السعر, total AS الإجمالي, is_delivered AS مُسلّم, promo AS العرض FROM sales_lines WHERE customer_name=?", conn, params=(cust,))
+    conn.close()
+    if not df.empty:
+        st.dataframe(df, use_container_width=True)
+        deliv_sum = df[df["مُسلّم"] == 1]["الإجمالي"].sum()
+        st.info(f"الرصيد السابق: {prev_bal}$ | المُسلّم: {deliv_sum}$ | **الرصيد النهائي المستحق: {prev_bal + deliv_sum}$**")
+        with_prices = st.radio("نموذج إرسال الواتساب:", ["فاتورة كاملة بالأسعار", "إرسالية كميات فقط بدون أسعار"])
+        msg = f"مرحباً {cust}، مرفق تفاصيل طلبكم من شركة العارف:\n"
+        for _, r in df.iterrows():
+            msg += f"- {r['المادة']} (الكمية: {r['الكمية']})" + (f" | {r['الإجمالي']}$" if with_prices == "فاتورة كاملة بالأسعار" else "") + "\n"
+        st.markdown(f"[📲 اضغط هنا لإرسال الفاتورة عبر واتساب](https://wa.me{phone}?text={urllib.parse.quote(msg)})")
+
+elif menu == "🚚 المشتريات وتوزيع المصاريف":
+    c1, c2 = st.columns(2)
+    p_code = c1.text_input("رمز المادة")
+    p_name = c2.text_input("اسم المادة")
+    c3, c4, c5 = st.columns(3)
+    p_qty = c3.number_input("الكمية المشتراة", min_value=1, value=100)
+    p_price = c4.number_input("سعر الشراء الأساسي ($)", value=10.0)
+    p_exp = c5.number_input("مصاريف الشحن والجمرك ($)", value=200.0)
+    if st.button("💾 حفظ الفاتورة وتوزيع المصاريف للمستودع") and p_code and p_name:
+        net_unit = round(((p_qty * p_price) + p_exp) / p_qty, 2)
+        conn = sqlite3.connect("al_aref_erp.db")
+        cur = conn.cursor()
+        ex = cur.execute("SELECT qty FROM company_stock WHERE item_code=?", (p_code,)).fetchone()
+        if ex:
+            cur.execute("UPDATE company_stock SET qty=qty+?, cost_price=? WHERE item_code=?", (p_qty, net_unit, p_code))
+        else:
+            cur.execute("INSERT INTO company_stock VALUES (?,?,?,?,?,?,?)", (p_code, p_name, "01 - المواد الأولية والخامات", "قطعة", p_qty, net_unit, net_unit * 1.2))
+        conn.commit()
+        conn.close()
+        st.success(f"تم الإدخال للمستودع! التكلفة الصافية للقطعة بعد توزيع المصاريف: {net_unit} $")
+
+elif menu == "📦 المستودعات وبضاعة الأمانة":
+    act = st.selectbox("نوع الحركة", ["إدخال لمستودع الشركة (+)", "إرسال بضاعة أمانة لزبون"])
+    c1, c2, c3 = st.columns(3)
+    code = c1.text_input("رمز المادة")
+    name = c2.text_input("اسم المادة")
+    qty = c3.number_input("الكمية", min_value=1, value=10)
+    cust_a = st.text_input("اسم زبون الأمانة (عند إرسال أمانة فقط)")
+    if st.button("✅ تنفيذ الحركة المستودعية") and code:
+        conn = sqlite3.connect("al_aref_erp.db")
+        if act == "إدخال لمستودع الشركة (+)":
+            conn.execute("INSERT OR REPLACE INTO company_stock VALUES (?,?,?,?,?,?,?)", (code, name, "03 - المنتجات الجاهزة للبيع", "قطعة", qty, 10.0, 15.0))
+        else:
+            conn.execute("UPDATE company_stock SET qty=qty-? WHERE item_code=?", (qty, code))
+            conn.execute("INSERT INTO consignment_stock (item_code, customer_name, qty) VALUES (?,?,?)", (code, cust_a, qty))
+        conn.commit()
+        conn.close()
+        st.success("تم تحديث الأرصدة المستودعية!")
+    inc_cons = st.checkbox("☑ تضمين بضاعة الأمانة في جدول الجرد الشامل")
+    conn = sqlite3.connect("al_aref_erp.db")
+    if not inc_cons:
+        df = pd.read_sql_query("SELECT item_code AS الرمز, item_name AS المادة, category AS التصنيف, qty AS رصيد_الشركة, cost_price AS التكلفة FROM company_stock", conn)
+    else:
+        df = pd.read_sql_query("SELECT c.item_code AS الرمز, c.item_name AS المادة, c.qty AS رصيد_الشركة, IFNULL(SUM(s.qty),0) AS بضاعة_الأمانة, (c.qty + IFNULL(SUM(s.qty),0)) AS الإجمالي_الكلي FROM company_stock c LEFT JOIN consignment_stock s ON c.item_code = s.item_code GROUP BY c.item_code", conn)
+    conn.close()
+    st.dataframe(df, use_container_width=True)
+
+elif menu == "⚙️ التصنيع والعمال (1-10)":
+    c1, c2, c3 = st.columns(3)
+    ord_no = c1.text_input("رقم أمر الإنتاج", value="ORD-101")
+    prod = c2.text_input("اسم المنتج")
+    stg = c3.slider("رقم المرحلة (1-10)", 1, 10, 1)
+    c4, c5, c6 = st.columns(3)
+    wrk = c4.text_input("اسم العامل")
+    hrs = c5.number_input("ساعات العمل", value=4.0)
+    h_rate = c6.number_input("أجر الساعة ($)", value=2.0)
+    ovh = st.number_input("مواد ومصاريف المرحلة ($)", value=100.0)
+    st_stat = st.selectbox("حالة المرحلة", ["مكتملة (انتقلت للمرحلة التالية)", "متوقفة لنقص مواد (تحت التصنيع WIP)"])
+    if st.button("✅ تسجيل المرحلة واحتساب الكلفة والراتب") and prod and wrk:
+        tot_c = (hrs * h_rate) + ovh
+        conn = sqlite3.connect("al_aref_erp.db")
+        conn.execute("INSERT INTO stage_logs (order_no, product, stage_num, worker, hours, rate, overhead, total_cost, status) VALUES (?,?,?,?,?,?,?,?,?)", (ord_no, prod, stg, wrk, hrs, h_rate, ovh, tot_c, st_stat))
+        conn.commit()
+        conn.close()
+        st.success("تم تسجيل المرحلة وتحديث راتب العامل!")
+    conn = sqlite3.connect("al_aref_erp.db")
+    st.subheader("👷 كشف رواتب العمال المتراكمة من جميع المراحل:")
+    df_w = pd.read_sql_query("SELECT worker AS العامل, SUM(hours) AS إجمالي_الساعات, SUM(hours*rate) AS الراتب_المستحق FROM stage_logs GROUP BY worker", conn)
+    st.dataframe(df_w, use_container_width=True)
+    conn.close()
+
+elif menu == "🛒 نقاط البيع للمولات (POS)":
+    c1, c2 = st.columns(2)
+    p_item = c1.text_input("اسم الصنف / الباركود")
+    p_tot = c2.number_input("قيمة الفاتورة المطلوبة ($)", value=15.0)
+    c3, c4, c5 = st.columns(3)
+    ex_r = c3.number_input("سعر الصرف اليوم", value=13000.0)
+    pay_u = c4.number_input("المدفوع دولار ($)", value=10.0)
+    pay_s = c5.number_input("المدفوع ليرة (ل.س)", value=78000.0)
+    if st.button("⚡ إنهاء الفاتورة وحساب الفراطة"):
+        paid_eq = pay_u + (pay_s / ex_r)
+        chg_u = round(paid_eq - p_tot, 2)
+        if chg_u >= 0:
+            st.success(f"الباقي للزبون (الفراطة): {chg_u} $ أو ما يعادل {int(chg_u * ex_r):,} ل.س")
+        else:
+            st.error(f"المبلغ المدفوع ناقص بمقدار: {abs(chg_u)} $")
+
+elif menu == "🗂️ أرشيف إشعارات الشحن":
+    c1, c2 = st.columns(2)
+    inv_r = c1.text_input("رقم الفاتورة", value="INV-101")
+    s_cust = c2.text_input("اسم الزبون")
+    c3, c4 = st.columns(2)
+    comp = c3.text_input("شركة النقل", value="شركة القدموس")
+    wayb = c4.text_input("رقم بوليصة الشحن")
+    img_ok = st.checkbox("تم تصوير وأرشفة وصل الشحن المختوم ✓", value=True)
+    if st.button("💾 حفظ في الأرشيف") and wayb:
+        conn = sqlite3.connect("al_aref_erp.db")
+        conn.execute("INSERT INTO shipping_archive (ship_date, inv_ref, customer, company, waybill, img_ok) VALUES (?,?,?,?,?,?)", (datetime.now().strftime("%Y-%m-%d"), inv_r, s_cust, comp, wayb, 1 if img_ok else 0))
+        conn.commit()
+        conn.close()
+        st.success("تمت أرشفة إشعار الشحن بنجاح!")
+    conn = sqlite3.connect("al_aref_erp.db")
+    df_s = pd.read_sql_query("SELECT ship_date AS التاريخ, inv_ref AS الفاتورة, customer AS الزبون, company AS شركة_الشحن, waybill AS البوليصة, img_ok AS صورة_مرفقة FROM shipping_archive ORDER BY id DESC", conn)
+    conn.close()
+    st.dataframe(df_s, use_container_width=True)
+
