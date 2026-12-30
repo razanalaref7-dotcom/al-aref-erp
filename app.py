@@ -115,36 +115,75 @@ elif menu == "🌳 شجرة الحسابات ومراكز الكلفة":
     df_acc = pd.read_sql_query("SELECT acc_code AS رمز_الحساب, acc_name AS اسم_الحساب, parent_group AS المجموعة_الرئيسية, acc_type AS القائمة_الختامية, cost_center AS مركز_الكلفة FROM chart_of_accounts ORDER BY acc_code", conn)
     conn.close()
     st.dataframe(df_acc, use_container_width=True)
-
 elif menu == "📂 شجرة المواد والتصنيفات":
-    tab1, tab2 = st.tabs(["📦 تعريف بطاقة مادة جديدة", "🗂️ إدارة مجموعات وتصنيفات الشجرة"])
+    tab1, tab2, tab3 = st.tabs(["📦 تعريف بطاقة مادة جديدة", "✏️ تعديل أو حذف مادة", "🗂️ إدارة مجموعات وتصنيفات الشجرة"])
     with tab1:
         conn = sqlite3.connect("al_aref_erp.db")
         cats = [r[0] for r in conn.execute("SELECT cat_name FROM item_categories ORDER BY cat_code").fetchall()]
         conn.close()
-        
         c1, c2, c3 = st.columns(3)
         i_code = c1.text_input("رمز المادة (الباركود)", placeholder="مثال: 03-001")
         i_name = c2.text_input("اسم المادة الكامل")
         i_cat = c3.selectbox("التصنيف في شجرة المواد", cats)
-        
         c4, c5, c6, c7 = st.columns(4)
         i_unit = c4.selectbox("وحدة القياس", ["قطعة", "كغ", "متر", "طقم", "كرتونة"])
         i_qty = c5.number_input("الرصيد الافتتاحي", min_value=0, value=0)
         i_cost = c6.number_input("سعر التكلفة ($)", min_value=0.0, value=0.0)
         i_sell = c7.number_input("سعر المبيع ($)", min_value=0.0, value=0.0)
-        
         if st.button("💾 حفظ المادة في الشجرة والمستودع") and i_code and i_name:
             conn = sqlite3.connect("al_aref_erp.db")
             conn.execute("INSERT OR REPLACE INTO company_stock VALUES (?,?,?,?,?,?,?)", (i_code, i_name, i_cat, i_unit, i_qty, i_cost, i_sell))
             conn.commit()
             conn.close()
             st.success(f"تم تعريف المادة ({i_name}) وربطها بتصنيف ({i_cat}) بنجاح!")
-            
+
     with tab2:
+        conn = sqlite3.connect("al_aref_erp.db")
+        all_items = conn.execute("SELECT item_code, item_name, category, unit, qty, cost_price, sell_price FROM company_stock ORDER BY item_code").fetchall()
+        cats = [r[0] for r in conn.execute("SELECT cat_name FROM item_categories ORDER BY cat_code").fetchall()]
+        conn.close()
+        if all_items:
+            item_map = {f"{r[0]} - {r[1]}": r for r in all_items}
+            sel_label = st.selectbox("اختر المادة المراد تعديلها أو حذفها:", list(item_map.keys()))
+            cur_item = item_map[sel_label]
+            
+            ec1, ec2, ec3 = st.columns(3)
+            new_code = ec1.text_input("تعديل الرمز (الباركود)", value=cur_item[0])
+            new_name = ec2.text_input("تعديل اسم المادة", value=cur_item[1])
+            cat_idx = cats.index(cur_item[2]) if cur_item[2] in cats else 0
+            new_cat = ec3.selectbox("تعديل التصنيف", cats, index=cat_idx)
+            
+            ec4, ec5, ec6, ec7 = st.columns(4)
+            units_list = ["قطعة", "كغ", "متر", "طقم", "كرتونة"]
+            u_idx = units_list.index(cur_item[3]) if cur_item[3] in units_list else 0
+            new_unit = ec4.selectbox("تعديل الوحدة", units_list, index=u_idx)
+            new_qty = ec5.number_input("تعديل الرصيد", min_value=0, value=int(cur_item[4]))
+            new_cost = ec6.number_input("تعديل التكلفة ($)", min_value=0.0, value=float(cur_item[5]))
+            new_sell = ec7.number_input("تعديل سعر المبيع ($)", min_value=0.0, value=float(cur_item[6]))
+            
+            b1, b2 = st.columns(2)
+            if b1.button("✅ حفظ التعديلات على المادة") and new_code and new_name:
+                conn = sqlite3.connect("al_aref_erp.db")
+                conn.execute("DELETE FROM company_stock WHERE item_code=?", (cur_item[0],))
+                conn.execute("INSERT INTO company_stock VALUES (?,?,?,?,?,?,?)", (new_code, new_name, new_cat, new_unit, new_qty, new_cost, new_sell))
+                conn.commit()
+                conn.close()
+                st.success(f"تم تحديث بيانات المادة ({new_code} - {new_name}) بنجاح!")
+                st.rerun()
+            if b2.button("🗑️ حذف هذه المادة نهائياً"):
+                conn = sqlite3.connect("al_aref_erp.db")
+                conn.execute("DELETE FROM company_stock WHERE item_code=?", (cur_item[0],))
+                conn.commit()
+                conn.close()
+                st.warning(f"تم حذف المادة ({cur_item[1]}) من الدليل.")
+                st.rerun()
+        else:
+            st.info("لا توجد مواد مسجلة للتعديل حالياً.")
+
+    with tab3:
         c_a, c_b = st.columns(2)
         new_c_code = c_a.text_input("رمز المجموعة الجديدة (مثال: 05)")
-        new_c_name = c_b.text_input("اسم المجموعة (مثال: 05 - الإكسسوارات)")
+        new_c_name = c_b.text_input("اسم المجموعة (مثال: الإكسسوارات)")
         if st.button("➕ إضافة مجموعة جديدة للشجرة") and new_c_code and new_c_name:
             conn = sqlite3.connect("al_aref_erp.db")
             conn.execute("INSERT OR REPLACE INTO item_categories VALUES (?,?)", (new_c_code, f"{new_c_code} - {new_c_name}"))
@@ -157,6 +196,7 @@ elif menu == "📂 شجرة المواد والتصنيفات":
     df_items = pd.read_sql_query("SELECT category AS المجموعة, item_code AS الرمز, item_name AS اسم_المادة, unit AS الوحدة, qty AS الرصيد, cost_price AS التكلفة, sell_price AS سعر_المبيع FROM company_stock ORDER BY category, item_code", conn)
     conn.close()
     st.dataframe(df_items, use_container_width=True)
+
 
 elif menu == "💰 الصندوق والعملات":
     conn = sqlite3.connect("al_aref_erp.db")
