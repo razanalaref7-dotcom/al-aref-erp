@@ -394,7 +394,7 @@ elif menu in ["🧾 المبيعات والعروض والواتساب", "🚚 �
                 st.session_state[cart_key] = []
                 st.rerun()
 
-        with tab_manage:
+      with tab_manage:
         conn = sqlite3.connect("al_aref_erp.db")
         headers_df = pd.read_sql_query("SELECT inv_no, inv_date, party_name FROM invoices_header WHERE inv_type=? ORDER BY inv_no ASC", conn, params=(inv_type,))
         conn.close()
