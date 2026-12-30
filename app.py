@@ -446,7 +446,7 @@ elif menu in ["🧾 المبيعات والعروض والواتساب", "🚚 �
                 st.warning(f"تم حذف الفاتورة ({target_inv}) بنجاح!")
                 st.rerun()
             else:
-            st.info(f"لا توجد فواتير {inv_type} مسجلة بعد.")
+                st.info(f"لا توجد فواتير {inv_type} مسجلة بعد.")
 
    elif menu == "📦 المستودعات وبضاعة الأمانة":
     
