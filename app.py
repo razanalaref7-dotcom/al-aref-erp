@@ -33,6 +33,9 @@ def init_db():
     c.execute("CREATE TABLE IF NOT EXISTS stage_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, order_no TEXT, product TEXT, stage_num INTEGER, worker TEXT, hours REAL, rate REAL, overhead REAL, total_cost REAL, status TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS shipping_archive (id INTEGER PRIMARY KEY AUTOINCREMENT, ship_date TEXT, inv_ref TEXT, customer TEXT, company TEXT, waybill TEXT, img_ok INTEGER)")
     c.execute("CREATE TABLE IF NOT EXISTS transfers_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tr_date TEXT, tr_type TEXT, from_loc TEXT, to_loc TEXT, item_or_curr TEXT, amount REAL, notes TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS invoices_header (inv_no TEXT PRIMARY KEY, inv_type TEXT, inv_date TEXT, party_name TEXT, phone TEXT, warehouse TEXT, extra_exp REAL, notes TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS invoice_items (id INTEGER PRIMARY KEY AUTOINCREMENT, inv_no TEXT, inv_type TEXT, item_code TEXT, item_name TEXT, qty INTEGER, price REAL, total REAL, is_delivered INTEGER)")
+
     c.execute("CREATE TABLE IF NOT EXISTS item_movements (id INTEGER PRIMARY KEY AUTOINCREMENT, mov_date TEXT, item_code TEXT, item_name TEXT, mov_type TEXT, qty_in INTEGER, qty_out INTEGER, ref_note TEXT)")
     default_accs = [
         ("1", "الأصول والموجودات", "رئيسي", "ميزانية", "عام"),
@@ -300,56 +303,167 @@ elif menu == "💰 الصندوق والعملات":
     conn.close()
     st.dataframe(df, use_container_width=True)
 
-elif menu == "🧾 المبيعات والعروض والواتساب":
-    cust = st.text_input("اسم الزبون", value="شركة الأمل للتجارة")
-    phone = st.text_input("رقم واتساب الزبون", value="963900000000")
-    prev_bal = 0.0 if qty_only else st.number_input("الرصيد السابق المدوّر ($)", value=0.0)
-    c1, c2, c3 = st.columns(3)
-    item = c1.text_input("اسم المادة")
-    qty = c2.number_input("الكمية", min_value=1, value=1)
-    price = 0.0 if qty_only else c3.number_input("السعر ($)", min_value=0.0, value=0.0)
-    deliv = st.checkbox("تم التسليم ✓ (يخصم الكمية من المستودع ويسجلها في حركة المادة)", value=True)
-    if st.button("✅ حفظ السطر في الفاتورة") and item:
-        tot = qty * price
-        conn = sqlite3.connect("al_aref_erp.db")
-        conn.execute("INSERT INTO sales_lines (customer_name, item_name, qty, price, total, is_delivered, promo) VALUES (?,?,?,?,?,?,?)", (cust, item, qty, price, tot, 1 if deliv else 0, "بيع / تسليم"))
-        if deliv:
-            conn.execute("UPDATE company_stock SET qty=qty-? WHERE item_name=?", (qty, item))
-            conn.execute("INSERT INTO item_movements (mov_date, item_code, item_name, mov_type, qty_in, qty_out, ref_note) VALUES (?,?,?,?,?,?,?)", (datetime.now().strftime("%Y-%m-%d"), "-", item, "مبيعات / تسليم (إخراج)", 0, qty, f"للزبون: {cust}"))
-        conn.commit()
-        conn.close()
-        st.success("تم حفظ السطر وتحديث رصيد وحركة المادة!")
-    conn = sqlite3.connect("al_aref_erp.db")
-    df = pd.read_sql_query("SELECT item_name AS المادة, qty AS الكمية, price AS السعر, total AS الإجمالي, is_delivered AS مُسلّم FROM sales_lines WHERE customer_name=?", conn, params=(cust,))
-    conn.close()
-    if not df.empty:
-        st.dataframe(df, use_container_width=True)
-        msg = f"مرحباً {cust}، مرفق تفاصيل إرسالية الكميات من شركة العارف:\n"
-        for _, r in df.iterrows():
-            msg += f"- {r['المادة']} (الكمية: {r['الكمية']})\n"
-        st.markdown(f"[📲 اضغط هنا لإرسال الإرسالية عبر واتساب](https://wa.me{phone}?text={urllib.parse.quote(msg)})")
+elif menu in ["🧾 المبيعات والعروض والواتساب", "🚚 المشتريات وتوزيع المصاريف"]:
+    is_sale = (menu == "🧾 المبيعات والعروض والواتساب")
+    inv_type = "مبيعات" if is_sale else "مشتريات"
+    prefix = "INV" if is_sale else "PUR"
+    party_label = "اسم الزبون" if is_sale else "اسم المورد"
 
-elif menu == "🚚 المشتريات وتوزيع المصاريف":
-    c1, c2 = st.columns(2)
-    p_code = c1.text_input("رمز المادة")
-    p_name = c2.text_input("اسم المادة")
-    c3, c4, c5 = st.columns(3)
-    p_qty = c3.number_input("الكمية المشتراة", min_value=1, value=10)
-    p_price = 0.0 if qty_only else c4.number_input("سعر الشراء الأساسي ($)", value=0.0)
-    p_exp = 0.0 if qty_only else c5.number_input("مصاريف الشحن والجمرك ($)", value=0.0)
-    if st.button("💾 حفظ الإدخال للمستودع") and p_code and p_name:
-        net_unit = round(((p_qty * p_price) + p_exp) / p_qty, 2) if p_qty > 0 else 0.0
+    tab_new, tab_manage = st.tabs([f"📝 فاتورة {inv_type} جديدة (متعددة المواد)", f"🔍 استعراض وتقليب وتعديل فواتير الـ{inv_type}"])
+
+    with tab_new:
         conn = sqlite3.connect("al_aref_erp.db")
-        cur = conn.cursor()
-        ex = cur.execute("SELECT qty FROM company_stock WHERE item_code=?", (p_code,)).fetchone()
-        if ex:
-            cur.execute("UPDATE company_stock SET qty=qty+?, cost_price=? WHERE item_code=?", (p_qty, net_unit, p_code))
-        else:
-            cur.execute("INSERT INTO company_stock VALUES (?,?,?,?,?,?,?)", (p_code, p_name, "01 - المواد الأولية والخامات", "قطعة", p_qty, net_unit, net_unit * 1.2))
-        cur.execute("INSERT INTO item_movements (mov_date, item_code, item_name, mov_type, qty_in, qty_out, ref_note) VALUES (?,?,?,?,?,?,?)", (datetime.now().strftime("%Y-%m-%d"), p_code, p_name, "مشتريات / توريد (إدخال)", p_qty, 0, "سند إدخال مشتريات"))
-        conn.commit()
+        cnt = conn.execute("SELECT COUNT(*) FROM invoices_header WHERE inv_type=?", (inv_type,)).fetchone()[0]
+        items_df = pd.read_sql_query("SELECT item_code, item_name, qty, cost_price, sell_price FROM company_stock ORDER BY item_code", conn)
         conn.close()
-        st.success(f"تم الإدخال للمستودع وتسجيل الحركة ({p_qty} قطعة)!")
+
+        c1, c2, c3, c4 = st.columns(4)
+        inv_no = c1.text_input("رقم الفاتورة", value=f"{prefix}-{1001 + cnt}")
+        inv_date = c2.date_input("تاريخ العملية", value=datetime.now())
+        party = c3.text_input(party_label, value="شركة الأمل" if is_sale else "مورد عام")
+        phone = c4.text_input("رقم الواتساب", value="963900000000") if is_sale else c4.text_input("المستودع", value="المستودع الرئيسي")
+
+        st.markdown("---")
+        st.subheader("➕ إضافة مواد إلى الفاتورة (ابحثي بالرمز أو الاسم)")
+        item_opts = [f"{r['item_code']} | {r['item_name']} (المتوفر: {r['qty']})" for _, r in items_df.iterrows()]
+        
+        sc1, sc2, sc3, sc4 = st.columns([3, 1, 1, 1])
+        sel_item = sc1.selectbox("اختاري المادة (اكتبي الرمز أو الاسم للبحث الفوري):", item_opts if item_opts else ["لا توجد مواد معرّفة"])
+        add_qty = sc2.number_input("الكمية", min_value=1, value=1)
+        
+        def_price = 0.0
+        if item_opts and not qty_only:
+            icode_tmp = sel_item.split(" | ")[0]
+            row_tmp = items_df[items_df["item_code"] == icode_tmp].iloc[0]
+            def_price = float(row_tmp["sell_price"] if is_sale else row_tmp["cost_price"])
+            
+        add_price = 0.0 if qty_only else sc3.number_input("السعر ($)", min_value=0.0, value=def_price)
+        deliv_chk = sc4.checkbox("مُسلّم ✓", value=True) if is_sale else True
+
+        cart_key = f"cart_{prefix}"
+        if cart_key not in st.session_state:
+            st.session_state[cart_key] = []
+
+        if st.button("⬇️ إدراج المادة في جدول الفاتورة") and item_opts:
+            icode = sel_item.split(" | ")[0]
+            iname = sel_item.split(" | ")[1].split(" (")[0]
+            st.session_state[cart_key].append({
+                "الرمز": icode, "اسم_المادة": iname, "الكمية": add_qty,
+                "السعر": add_price, "الإجمالي": round(add_qty * add_price, 2),
+                "مُسلّم": 1 if deliv_chk else 0
+            })
+
+        if st.session_state[cart_key]:
+            st.subheader("📋 بنود الفاتورة الحالية (يمكنكِ تعديل الكميات أو حذف أي سطر)")
+            edited_cart = st.data_editor(pd.DataFrame(st.session_state[cart_key]), num_rows="dynamic", use_container_width=True)
+            st.session_state[cart_key] = edited_cart.to_dict("records")
+
+            extra_exp = 0.0
+            if not is_sale and not qty_only:
+                extra_exp = st.number_input("مصاريف الشحن والجمرك الإضافية على الفاتورة ($)", min_value=0.0, value=0.0)
+
+            b_save, b_clear = st.columns(2)
+            if b_save.button(f"💾 حفظ واعتماد فاتورة الـ{inv_type} بالكامل"):
+                conn = sqlite3.connect("al_aref_erp.db")
+                d_str = inv_date.strftime("%Y-%m-%d")
+                conn.execute("INSERT OR REPLACE INTO invoices_header VALUES (?,?,?,?,?,?,?,?)", (inv_no, inv_type, d_str, party, phone, "المستودع الرئيسي", extra_exp, ""))
+                tot_qty_all = sum(r["الكمية"] for r in st.session_state[cart_key])
+                exp_per_unit = (extra_exp / tot_qty_all) if (not is_sale and tot_qty_all > 0) else 0.0
+
+                for r in st.session_state[cart_key]:
+                    conn.execute("INSERT INTO invoice_items (inv_no, inv_type, item_code, item_name, qty, price, total, is_delivered) VALUES (?,?,?,?,?,?,?,?)",
+                                 (inv_no, inv_type, r["الرمز"], r["اسم_المادة"], r["الكمية"], r["السعر"], r["الإجمالي"], r["مُسلّم"]))
+                    if is_sale and r["مُسلّم"] == 1:
+                        conn.execute("UPDATE company_stock SET qty=qty-? WHERE item_code=?", (r["الكمية"], r["الرمز"]))
+                        conn.execute("INSERT INTO item_movements (mov_date, item_code, item_name, mov_type, qty_in, qty_out, ref_note) VALUES (?,?,?,?,?,?,?)",
+                                     (d_str, r["الرمز"], r["اسم_المادة"], f"فاتورة مبيعات {inv_no}", 0, r["الكمية"], f"للزبون: {party}"))
+                    elif not is_sale:
+                        net_c = round(r["السعر"] + exp_per_unit, 2)
+                        conn.execute("UPDATE company_stock SET qty=qty+?, cost_price=? WHERE item_code=?", (r["الكمية"], net_c, r["الرمز"]))
+                        conn.execute("INSERT INTO item_movements (mov_date, item_code, item_name, mov_type, qty_in, qty_out, ref_note) VALUES (?,?,?,?,?,?,?)",
+                                     (d_str, r["الرمز"], r["اسم_المادة"], f"فاتورة مشتريات {inv_no}", r["الكمية"], 0, f"من المورد: {party}"))
+                conn.commit()
+                conn.close()
+                if is_sale:
+                    msg = f"مرحباً {party}، فاتورة رقم {inv_no} بتاريخ {d_str}:\n" + "\n".join([f"- {x['اسم_المادة']} ({x['الكمية']})" for x in st.session_state[cart_key]])
+                    st.markdown(f"[📲 إرسال الفاتورة عبر واتساب](https://wa.me{phone}?text={urllib.parse.quote(msg)})")
+                st.session_state[cart_key] = []
+                st.success(f"تم حفظ واعتماد الفاتورة رقم ({inv_no}) وتحديث أرصدة وحركات جميع المواد!")
+
+            if b_clear.button("🗑️ تفريغ الجدول الحالي"):
+                st.session_state[cart_key] = []
+                st.rerun()
+
+          with tab_manage:
+        conn = sqlite3.connect("al_aref_erp.db")
+        headers_df = pd.read_sql_query("SELECT inv_no, inv_date, party_name FROM invoices_header WHERE inv_type=? ORDER BY inv_no ASC", conn, params=(inv_type,))
+        conn.close()
+        if not headers_df.empty:
+            total_invs = len(headers_df)
+            idx_key = f"nav_idx_{prefix}"
+            if idx_key not in st.session_state or st.session_state[idx_key] >= total_invs:
+                st.session_state[idx_key] = total_invs - 1
+
+            nav1, nav2, nav3, nav4 = st.columns(4)
+            if nav1.button("⏮️ الأول", key=f"first_{prefix}"):
+                st.session_state[idx_key] = 0
+            if nav2.button("◀️ السابق", key=f"prev_{prefix}") and st.session_state[idx_key] > 0:
+                st.session_state[idx_key] -= 1
+            if nav3.button("▶️ التالي", key=f"next_{prefix}") and st.session_state[idx_key] < total_invs - 1:
+                st.session_state[idx_key] += 1
+            if nav4.button("⏭️ الأخير", key=f"last_{prefix}"):
+                st.session_state[idx_key] = total_invs - 1
+
+            inv_opts = [f"{r['inv_no']} | {r['inv_date']} | {r['party_name']}" for _, r in headers_df.iterrows()]
+            sel_inv_lbl = st.selectbox(f"التنقل السريع (فاتورة {st.session_state[idx_key] + 1} من {total_invs}):", inv_opts, index=st.session_state[idx_key])
+            st.session_state[idx_key] = inv_opts.index(sel_inv_lbl)
+            target_inv = sel_inv_lbl.split(" | ")[0]
+
+            conn = sqlite3.connect("al_aref_erp.db")
+            old_items = pd.read_sql_query("SELECT id, item_code AS الرمز, item_name AS اسم_المادة, qty AS الكمية, price AS السعر, total AS الإجمالي, is_delivered AS مُسلّم FROM invoice_items WHERE inv_no=?", conn, params=(target_inv,))
+            conn.close()
+
+            st.info(f"عرض وتعديل الفاتورة رقم **{target_inv}** (يمكنكِ تعديل الكميات مباشرة في الجدول أو حذف سطر):")
+            mod_df = st.data_editor(old_items.drop(columns=["id"]), num_rows="dynamic", use_container_width=True, key=f"edit_{target_inv}")
+
+            col_u, col_d = st.columns(2)
+            if col_u.button("💾 حفظ التعديلات وتحديث المستودع"):
+                conn = sqlite3.connect("al_aref_erp.db")
+                for _, r in old_items.iterrows():
+                    if is_sale and r["مُسلّم"] == 1:
+                        conn.execute("UPDATE company_stock SET qty=qty+? WHERE item_code=?", (r["الكمية"], r["الرمز"]))
+                    elif not is_sale:
+                        conn.execute("UPDATE company_stock SET qty=qty-? WHERE item_code=?", (r["الكمية"], r["الرمز"]))
+                conn.execute("DELETE FROM invoice_items WHERE inv_no=?", (target_inv,))
+                for _, r in mod_df.iterrows():
+                    tot_r = round(float(r["الكمية"]) * float(r["السعر"]), 2)
+                    conn.execute("INSERT INTO invoice_items (inv_no, inv_type, item_code, item_name, qty, price, total, is_delivered) VALUES (?,?,?,?,?,?,?,?)",
+                                 (target_inv, inv_type, r["الرمز"], r["اسم_المادة"], int(r["الكمية"]), float(r["السعر"]), tot_r, int(r.get("مُسلّم", 1))))
+                    if is_sale and int(r.get("مُسلّم", 1)) == 1:
+                        conn.execute("UPDATE company_stock SET qty=qty-? WHERE item_code=?", (int(r["الكمية"]), r["الرمز"]))
+                    elif not is_sale:
+                        conn.execute("UPDATE company_stock SET qty=qty+? WHERE item_code=?", (int(r["الكمية"]), r["الرمز"]))
+                conn.commit()
+                conn.close()
+                st.success(f"تم تعديل الفاتورة ({target_inv}) وتصحيح أرصدة المستودع تلقائياً!")
+                st.rerun()
+
+            if col_d.button("🗑️ حذف الفاتورة بالكامل وعكس أثرها من المستودع"):
+                conn = sqlite3.connect("al_aref_erp.db")
+                for _, r in old_items.iterrows():
+                    if is_sale and r["مُسلّم"] == 1:
+                        conn.execute("UPDATE company_stock SET qty=qty+? WHERE item_code=?", (r["الكمية"], r["الرمز"]))
+                    elif not is_sale:
+                        conn.execute("UPDATE company_stock SET qty=qty-? WHERE item_code=?", (r["الكمية"], r["الرمز"]))
+                conn.execute("DELETE FROM invoice_items WHERE inv_no=?", (target_inv,))
+                conn.execute("DELETE FROM invoices_header WHERE inv_no=?", (target_inv,))
+                conn.commit()
+                conn.close()
+                st.warning(f"تم حذف الفاتورة ({target_inv}) وإعادة الكميات للمستودع بنجاح!")
+                st.rerun()
+        else:
+            st.info(f"لا توجد فواتير {inv_type} مسجلة في النظام الجديد بعد.")
+
 elif menu == "📦 المستودعات وبضاعة الأمانة":
     act = st.selectbox("نوع الحركة", ["إدخال لمستودع الشركة (+)", "إرسال بضاعة أمانة لزبون"])
     c1, c2, c3 = st.columns(3)
