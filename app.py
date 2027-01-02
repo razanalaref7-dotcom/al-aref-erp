@@ -117,7 +117,8 @@ elif menu == "💱 العملات وأسعار الصرف":
 
 elif menu == "📦 شجرة المواد والمستودعات":
     st.title("📦 شجرة المواد والمخزون")
-    t1, t2, t3 = st.tabs(["قائمة المواد والجرد", "إضافة مادة جديدة", "مجموعات المواد والمستودعات"])
+    t1, t2, t3, t4 = st.tabs(["قائمة المواد والجرد", "إضافة مادة جديدة", "مجموعات المواد والمستودعات", "استرجاع من القاعدة القديمة"])
+
     with t1:
         df_items = run_query("""
             SELECT i.code AS "رمز المادة", i.name AS "اسم المادة", g.name AS "المجموعة",
@@ -157,13 +158,28 @@ elif menu == "📦 شجرة المواد والمستودعات":
                     st.rerun()
         with c2:
             st.subheader("إضافة مستودع")
-            with st.form("add_wh"):
-                w_name = st.text_input("اسم المستودع")
-                w_loc = st.text_input("الموقع")
-                if st.form_submit_button("حفظ المستودع"):
-                    execute_query("INSERT INTO warehouses (name, location) VALUES (:n, :l)", {"n": w_name, "l": w_loc})
-                    st.success("تمت إضافة المستودع!")
-                    st.rerun()
+                with st.form("add_wh"):
+                    w_name = st.text_input("اسم المستودع")
+                    w_loc = st.text_input("الموقع")
+                    if st.form_submit_button("حفظ المستودع"):
+                        execute_query("INSERT INTO warehouses (name, location) VALUES (:n, :l)", {"n": w_name, "l": w_loc})
+                        st.success("تمت إضافة المستودع!")
+                        st.rerun()
+        with t4:
+            import sqlite3, os
+            if os.path.exists("al_aref_erp.db"):
+            old_conn = sqlite3.connect("al_aref_erp.db")
+            tables = pd.read_sql("SELECT name FROM sqlite_master WHERE type='table'", old_conn)
+            st.write("الجداول الموجودة في الملف القديم:", tables['name'].tolist())
+            for tbl in tables['name']:
+                df_old = pd.read_sql(f"SELECT * FROM {tbl}", old_conn)
+                if not df_old.empty:
+                    st.subheader(f"بيانات جدول: {tbl}")
+                    st.dataframe(df_old)
+            old_conn.close()
+        else:
+                   st.warning("لم يتم العثور على ملف al_aref_erp.db في المستودع.")
+
 
 elif menu == "🧾 الفواتير (أسلوب الأمين)":
     st.title("🧾 إدارة الفواتير والترحيل الآلي")
