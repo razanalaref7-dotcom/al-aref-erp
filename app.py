@@ -158,7 +158,7 @@ elif menu == "📦 شجرة المواد والمستودعات":
                     st.rerun()
         with c2:
             st.subheader("إضافة مستودع")
-                with st.form("add_wh"):
+            with st.form("add_wh"):
                     w_name = st.text_input("اسم المستودع")
                     w_loc = st.text_input("الموقع")
                     if st.form_submit_button("حفظ المستودع"):
