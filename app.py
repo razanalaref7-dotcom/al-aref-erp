@@ -178,7 +178,7 @@ elif menu == "🧾 الفواتير (أسلوب الأمين)":
         st.session_state[f"nav_{inv_type}"] = min(inv_nums)
     if nav_c2.button("◀️ السابق") and inv_nums:
        curr = st.session_state[f"nav_{inv_type}"]
-        prevs = [n for n in inv_nums if n < curr]
+       prevs = [n for n in inv_nums if n < curr]
         if prevs:
          st.session_state[f"nav_{inv_type}"] = max(prevs)
 
